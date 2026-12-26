@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<!--
+  FLAC converter: a single static page. No backend, no build step.
+
+  Every conversion runs on the visitor's device with ffmpeg.wasm. The only
+  things fetched from the network are the font and the ffmpeg.wasm library.
+  To publish, upload this one file to GitHub Pages, Netlify, Vercel or similar.
+-->
+<html lang="ckb" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#071a18">
+<meta name="color-scheme" content="dark">
+<title>گۆڕەری FLAC</title>
+<meta name="description" content="فایلی دەنگ و ڤیدیۆ بگۆڕە بۆ FLAC، ڕاستەوخۆ لەناو وێبگەڕەکەتدا.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23071a18'/%3E%3Cg fill='%2334e0a1'%3E%3Crect x='6' y='13' width='3' height='6' rx='1.5'/%3E%3Crect x='11.5' y='8' width='3' height='16' rx='1.5'/%3E%3Crect x='17' y='11' width='3' height='10' rx='1.5'/%3E%3Crect x='22.5' y='6' width='3' height='20' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400..800&display=swap">
+
+<style>
+/* ---------- Tokens ---------- */
+:root {
+  --ink: #071a18;
+  --text: #e8f6ef;
+  --muted: #9dbdb1;
+  --emerald: #34e0a1;
+  --emerald-ink: #03251a;
+  --amber: #f3c566;
+  --coral: #ff9a85;
+  --glass: rgba(205, 255, 234, .065);
+  --glass-deep: rgba(2, 16, 14, .38);
+  --line: rgba(214, 255, 238, .14);
+  --radius-card: 28px;
+  --radius-control: 16px;
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { background: var(--ink); -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--text);
+  font: 400 1rem/1.75 Vazirmatn, "Noto Sans Arabic", Tahoma, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Light behind the glass. Plain gradients, so phones do not pay for blurs. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60rem 34rem at 88% -8%, rgba(38, 196, 140, .36), transparent 65%),
+    radial-gradient(44rem 40rem at -10% 62%, rgba(20, 108, 128, .42), transparent 68%),
+    var(--ink);
+}
+
+button, input { font: inherit; color: inherit; }
+button, label, summary { touch-action: manipulation; }
+h1, h2, p, dl, dd { margin: 0; }
+
+/* Technical values (44.1 kHz, 16-bit) keep their left-to-right order. */
+.ltr { direction: ltr; unicode-bidi: isolate; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+:focus-visible { outline: 3px solid var(--emerald); outline-offset: 3px; }
+
+/* ---------- Page layout ---------- */
+.page {
+  display: grid;
+  gap: 1.75rem;
+  width: min(100%, 33rem);
+  margin-inline: auto;
+  padding: max(1.75rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom));
+}
+
+.intro { padding-inline: .5rem; }
+.intro h1 {
+  font-size: clamp(1.9rem, 8.4vw, 2.5rem);
+  font-weight: 800;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.intro p { margin-top: .6rem; color: var(--muted); max-width: 34ch; }
+
+@media (min-width: 60rem) {
+  .page {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
+    gap: 5rem;
+    width: min(100%, 68rem);
+    min-height: 100dvh;
+    align-content: center;
+    align-items: center;
+    padding-inline: 2rem;
+  }
+  .intro h1 { font-size: 3.5rem; line-height: 1.35; }
+  .intro p { font-size: 1.125rem; margin-top: 1.25rem; }
+}
+
+/* ---------- The glass card ---------- */
+.card {
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: blur(22px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 30px 70px -30px rgba(0, 0, 0, .65);
+}
+.card section { display: grid; gap: 1rem; }
+.card section:focus { outline: none; }
+
+/* ---------- Waveform: decoration when idle, progress bar while working ---------- */
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 84px;
+  margin-bottom: 1.1rem;
+  border-radius: 8px;
+}
+.wave i {
+  flex: 1;
+  height: 100%;
+  border-radius: 99px;
+  background: rgba(200, 255, 232, .2);
+  transform: scaleY(var(--h, .08));
+  transition: transform .6s cubic-bezier(.2, .8, .2, 1), background-color .3s;
+}
+.wave i.on { background: var(--emerald); }
+.card[data-state="working"] .wave i.on { filter: drop-shadow(0 0 5px rgba(52, 224, 161, .55)); }
+.card[data-state="error"] .wave i { background: rgba(255, 154, 133, .35); }
+
+/* ---------- Upload zone ---------- */
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: .35rem;
+  padding: 1.9rem 1rem 1.6rem;
+  border: 2px dashed rgba(52, 224, 161, .45);
+  border-radius: 20px;
+  background: var(--glass-deep);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .2s, background-color .2s;
+}
+.drop:hover, .dragging .drop { border-color: var(--emerald); background: rgba(52, 224, 161, .1); }
+.drop:focus-within { outline: 3px solid var(--emerald); outline-offset: 3px; }
+.drop svg { width: 44px; height: 44px; color: var(--emerald); }
+.drop strong { font-size: 1.3rem; font-weight: 700; }
+.drop .hint { color: var(--muted); }
+.drop .formats { margin-top: .6rem; font-size: .875rem; color: var(--muted); direction: ltr; line-height: 1.9; word-spacing: .35em; }
+@media (pointer: coarse) { .drop .hint { display: none; } }
+
+/* ---------- File details ---------- */
+.file-name { font-size: 1.125rem; font-weight: 700; line-height: 1.6; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.facts > div + div { border-inline-start: 1px solid var(--line); padding-inline-start: .9rem; }
+.facts dt { font-size: .875rem; color: var(--muted); }
+.facts dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---------- Quality notice ---------- */
+.notice {
+  padding: .8rem 1rem;
+  border-inline-start: 3px solid var(--amber);
+  border-radius: 6px;
+  background: rgba(243, 197, 102, .09);
+  font-size: .9375rem;
+}
+.notice strong { display: block; color: var(--amber); font-weight: 700; }
+
+/* ---------- Advanced settings ---------- */
+.settings { border-block: 1px solid var(--line); }
+.settings summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 56px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+.settings summary::-webkit-details-marker { display: none; }
+.settings summary svg { width: 20px; height: 20px; flex: none; color: var(--muted); transition: transform .2s; }
+.settings[open] summary svg { transform: rotate(180deg); }
+.settings summary .current { margin-inline-start: auto; font-size: .875rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.settings .body { display: grid; gap: 1.25rem; padding-block: .25rem 1.25rem; }
+
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+legend, .range-label { padding: 0; margin-bottom: .45rem; font-size: .9375rem; color: var(--muted); }
+
+.segments {
+  display: flex;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--glass-deep);
+}
+.segments label { position: relative; flex: 1; }
+@media (max-width: 22.5rem) {
+  .segments { flex-wrap: wrap; }
+  .segments label { flex-basis: 45%; }
+}
+.segments input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.segments span {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  border-radius: 12px;
+  font-size: .9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.segments input:checked + span { background: rgba(52, 224, 161, .2); color: var(--emerald); box-shadow: inset 0 0 0 1px rgba(52, 224, 161, .5); }
+.segments input:focus-visible + span { outline: 3px solid var(--emerald); outline-offset: 2px; }
+
+.range-label { display: flex; justify-content: space-between; }
+.range-label output { color: var(--emerald); font-weight: 700; }
+input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--emerald); cursor: pointer; }
+.range-ends { display: flex; justify-content: space-between; font-size: .875rem; color: var(--muted); }
+.fine { font-size: .875rem; color: var(--muted); }
+#levelHelp { margin-top: .6rem; }
+
+/* ---------- Buttons ---------- */
+.actions { display: grid; gap: .6rem; }
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 54px;
+  padding: .5rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color .2s, transform .1s;
+}
+.btn:hover { background: rgba(214, 255, 238, .08); }
+.btn:active { transform: scale(.985); }
+.btn.primary {
+  min-height: 64px;
+  border-color: transparent;
+  background: var(--emerald);
+  color: var(--emerald-ink);
+  font-size: 1.1875rem;
+  font-weight: 800;
+  box-shadow: 0 10px 34px -10px rgba(52, 224, 161, .65);
+}
+.btn.primary:hover { background: #55ecb5; }
+
+/* ---------- Working, done and error states ---------- */
+.progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.progress-line h2 { font-size: 1.125rem; font-weight: 700; line-height: 1.6; }
+.percent { font-size: 1.75rem; font-weight: 800; color: var(--emerald); font-variant-numeric: tabular-nums; }
+.title { font-size: 1.5rem; font-weight: 800; line-height: 1.5; }
+.error .title { color: var(--coral); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; }
+}
+</style>
+</head>
+
+<body>
+<main class="page">
+  <header class="intro">
+    <h1>دەنگ و ڤیدیۆکانت بکە بە FLAC</h1>
+    <p>گۆڕینەکە لەناو ئامێرەکەی خۆتدا ئەنجام دەدرێت. فایلەکەت بۆ هیچ سێرڤەرێک نانێردرێت.</p>
+  </header>
+
+  <div class="card" id="card" data-state="idle">
+    <div class="wave" id="wave" aria-hidden="true"></div>
+
+    <!-- 1. Choose a file -->
+    <section data-view="idle">
+      <label class="drop">
+        <input class="visually-hidden" type="file" id="fileInput"
+          accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.wma,.flac,.aiff,.aif,.alac,.ape,.wv,.amr,.ac3,.mka,.mp4,.m4v,.mov,.mkv,.webm,.avi,.wmv,.3gp">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <strong>فایلێک هەڵبژێرە</strong>
+        <span class="hint">یان ڕایبکێشە بۆ ئێرە</span>
+        <span class="formats">MP3 WAV M4A AAC OGG OPUS WMA MP4 MOV MKV WEBM</span>
+      </label>
+      <p class="fine">یەکەم جار نزیکەی <span class="ltr">7 MB</span> دادەبەزێت بۆ ئامادەکردنی گۆڕەرەکە.</p>
+    </section>
+
+    <!-- 2. Check the file and convert -->
+    <section data-view="ready" tabindex="-1" hidden>
+      <p class="file-name"><bdi data-fill="name"></bdi></p>
+      <dl class="facts">
+        <div><dt>فۆرمات</dt><dd><span class="ltr" data-fill="format"></span></dd></div>
+        <div><dt>قەبارە</dt><dd><span class="ltr" data-fill="size"></span></dd></div>
+        <div><dt>ماوە</dt><dd><span class="ltr" data-fill="duration"></span></dd></div>
+      </dl>
+
+      <div class="notice" id="lossyNotice" hidden>
+        <strong>کوالێتیی دەنگەکە باشتر نابێت</strong>
+        <span id="lossyText"></span>
+      </div>
+
+      <details class="settings">
+        <summary>
+          ڕێکخستنی پێشکەوتوو
+          <span class="current ltr" id="currentSettings"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <form class="body" id="settings">
+          <fieldset>
+            <legend>ڕێژەی نموونە (Sample rate)</legend>
+            <div class="segments">
+              <label><input type="radio" name="rate" value="original"><span>وەک خۆی</span></label>
+              <label><input type="radio" name="rate" value="44100" checked><span class="ltr">44.1 kHz</span></label>
+              <label><input type="radio" name="rate" value="48000"><span class="ltr">48 kHz</span></label>
+              <label><input type="radio" name="rate" value="96000"><span class="ltr">96 kHz</span></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>قووڵیی بیت (Bit depth)</legend>
+            <div class="segments">
+              <label><input type="radio" name="depth" value="16" checked><span class="ltr">16-bit</span></label>
+              <label><input type="radio" name="depth" value="24"><span class="ltr">24-bit</span></label>
+            </div>
+          </fieldset>
+          <div>
+            <label class="range-label" for="level">ئاستی پەستاندن <output id="levelOut" for="level">5</output></label>
+            <input type="range" id="level" name="level" min="0" max="8" step="1" value="5" aria-describedby="levelHelp">
+            <div class="range-ends" aria-hidden="true"><span>خێراترین</span><span>بچووکترین قەبارە</span></div>
+            <p class="fine" id="levelHelp">ئەمە کار لە کوالێتیی دەنگ ناکات، تەنها لە قەبارە و خێرایی.</p>
+          </div>
+          <p class="fine" id="engineNote" hidden></p>
+        </form>
+      </details>
+
+      <div class="actions">
+        <button class="btn primary" type="button" id="convertBtn">گۆڕین بۆ FLAC</button>
+        <button class="btn" type="button" data-action="reset">هەڵبژاردنی فایلێکی تر</button>
+      </div>
+    </section>
+
+    <!-- 3. Converting -->
+    <section data-view="working" tabindex="-1" hidden>
+      <div class="progress-line">
+        <h2 id="status" role="status"></h2>
+        <span class="percent ltr" id="percent" aria-hidden="true">0%</span>
+      </div>
+      <p class="file-name"><bdi data-fill="name"></bdi></p>
+      <p class="fine">تا تەواو دەبێت ئەم پەڕەیە دامەخە و مۆبایلەکەت قوفڵ مەکە.</p>
+      <div class="actions"><button class="btn" type="button" id="cancelBtn">هەڵوەشاندنەوە</button></div>
+    </section>
+
+    <!-- 4. Finished -->
+    <section data-view="done" tabindex="-1" hidden>
+      <h2 class="title">فایلەکەت ئامادەیە</h2>
+      <p class="file-name"><bdi id="outName"></bdi></p>
+      <dl class="facts">
+        <div><dt>قەبارەی نوێ</dt><dd><span class="ltr" id="outSize"></span></dd></div>
+        <div><dt>قەبارەی پێشوو</dt><dd><span class="ltr" data-fill="size"></span></dd></div>
+        <div><dt>ماوە</dt><dd><span class="ltr" data-fill="duration"></span></dd></div>
+      </dl>
+      <p class="fine" id="outDetails"></p>
+      <div class="actions">
+        <a class="btn primary" id="downloadLink">داگرتنی فایلی FLAC</a>
+        <button class="btn" type="button" id="shareBtn" hidden>ناردن یان پاشەکەوتکردن</button>
+        <button class="btn" type="button" data-action="reset">گۆڕینی فایلێکی تر</button>
+      </div>
+    </section>
+
+    <!-- 5. Something went wrong -->
+    <section class="error" data-view="error" tabindex="-1" hidden>
+      <h2 class="title">فایلەکە نەگۆڕدرا</h2>
+      <p id="errorText" role="alert"></p>
+      <div class="actions">
+        <button class="btn primary" type="button" id="retryBtn">دووبارە هەوڵ بدەوە</button>
+        <button class="btn" type="button" data-action="reset">گۆڕینی فایلێکی تر</button>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+/* ==================================================================
+   1. Configuration
+   ================================================================== */
+
+// Pinned versions, so a new upstream release can never break the page.
+const VERSION = { ffmpeg: '0.12.15', util: '0.12.2', core: '0.12.10' };
+// Tried in order; the second one is used if the first cannot be reached.
+const CDNS = ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com'];
+// Uncompressed size of ffmpeg-core.wasm. The CDN reports the compressed size,
+// so the download percentage is measured against this number instead.
+const WASM_BYTES = 32_300_000;
+
+const LOSSY_EXT = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma', 'amr', 'ac3', 'mp2', '3gp',
+  'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', 'mpg', 'mpeg']);
+const LOSSLESS_CODEC = /^(pcm_|flac$|alac$|ape$|wavpack$|tta$|wmalossless$|truehd$|mlp$|tak$|shorten$)/;
+
+const TEXT = {
+  engine: 'گۆڕەرەکە ئامادە دەکرێت',
+  reading: 'فایلەکە دەخوێنرێتەوە',
+  converting: 'دەنگەکە دەگۆڕدرێت بۆ FLAC',
+  finishing: 'فایلی FLAC ئامادە دەکرێت',
+  unknown: 'نەزانراو',
+  singleThread: 'وێبگەڕەکەت یان ئەم ماڵپەڕە پشتگیریی چەند ڕیشاڵی (SharedArrayBuffer) ناکات، بۆیە گۆڕەرەکە بە یەک ڕیشاڵ کار دەکات. ئەنجامەکە هەر هەمان شتە.',
+  errors: {
+    network: 'گۆڕەرەکە دانەبەزی. ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەوە.',
+    start: 'گۆڕەرەکە لەم وێبگەڕەدا کار ناکات. وێبگەڕەکەت نوێ بکەرەوە، یان لە Chrome یان Safari بیکەرەوە.',
+    noAudio: 'ئەم فایلە هیچ دەنگێکی تێدا نییە. فایلێکی تر هەڵبژێرە.',
+    unreadable: 'ناوەڕۆکی ئەم فایلە نەخوێنرایەوە. لەوانەیە تێکچووبێت، پارێزراو بێت، یان فایلی دەنگ و ڤیدیۆ نەبێت.',
+    memory: 'یادگەی ئامێرەکەت بەشی ئەم فایلە ناکات. تابەکانی تر دابخە، یان فایلێکی بچووکتر تاقی بکەرەوە.',
+    empty: 'ئەم فایلە بەتاڵە. فایلێکی تر هەڵبژێرە.',
+    failed: 'لە کاتی گۆڕیندا هەڵەیەک ڕوویدا. دووبارە هەوڵ بدەوە، یان ڕێکخستنەکان بگۆڕە.',
+  },
+};
+
+// An error whose `code` is a key of TEXT.errors.
+class AppError extends Error {
+  constructor(code, cause) { super(code, { cause }); this.code = code; }
+}
+
+/* ==================================================================
+   2. Small helpers
+   ================================================================== */
+
+const $ = (id) => document.getElementById(id);
+const fill = (key, value) => document.querySelectorAll(`[data-fill="${key}"]`).forEach((el) => { el.textContent = value; });
+const extensionOf = (name) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? '').toLowerCase();
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+
+function formatSize(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  const mb = bytes / 1024 / 1024;
+  return mb < 1024 ? `${mb.toFixed(1)} MB` : `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return TEXT.unknown;
+  const s = Math.round(seconds);
+  const pad = (n) => String(n).padStart(2, '0');
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}
+
+function withTimeout(promise, ms, error) {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(error), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+// Duration from the browser's own media support. Resolves to NaN for formats
+// it cannot play (WMA, for example); ffprobe fills that in during conversion.
+function readDuration(file) {
+  return new Promise((resolve) => {
+    const media = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const finish = (value) => {
+      clearTimeout(timer);
+      media.onloadedmetadata = media.onerror = null;
+      media.removeAttribute('src');
+      media.load();
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(NaN), 8000);
+    media.preload = 'metadata';
+    media.muted = true;
+    media.onloadedmetadata = () => finish(media.duration);
+    media.onerror = () => finish(NaN);
+    media.src = url;
+  });
+}
+
+/* ==================================================================
+   3. Engine: downloads and starts ffmpeg.wasm
+
+   The multi-threaded core needs SharedArrayBuffer, which browsers only allow
+   on pages served with COOP and COEP headers. Most static hosts do not send
+   them, so the single-threaded core is the normal case, and it is also the
+   fallback whenever the multi-threaded one fails.
+   ================================================================== */
+
+const engine = {
+  threads: self.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined',
+  assets: {},       // downloaded code, kept so a restart needs no new download
+  ffmpeg: null,
+  starting: null,
+  downloaded: 0,    // 0 to 1
+  onDownload: null,
+  onActivity: null,  // called with the encoded time in seconds, or undefined
+
+  // Returns a running FFmpeg instance. Safe to call more than once.
+  start() {
+    if (this.ffmpeg) return Promise.resolve(this.ffmpeg);
+    this.starting ??= this.boot().finally(() => { this.starting = null; });
+    return this.starting;
+  },
+
+  async boot() {
+    try {
+      return await this.launch(this.threads);
+    } catch (error) {
+      if (!this.threads) throw error;
+      console.warn('Multi-threaded core failed, using the single-threaded one.', error);
+      this.useSingleThread();
+      return this.launch(false);
+    }
+  },
+
+  async launch(threads) {
+    const assets = await this.download(threads);
+    const ffmpeg = new assets.FFmpeg();
+    ffmpeg.on('log', () => this.onActivity?.());
+    ffmpeg.on('progress', ({ time }) => this.onActivity?.(time / 1e6));
+    try {
+      await withTimeout(ffmpeg.load(assets.urls), 60_000, new AppError('start'));
+    } catch (error) {
+      ffmpeg.terminate();
+      throw error instanceof AppError ? error : new AppError('start', error);
+    }
+    this.ffmpeg = ffmpeg;
+    return ffmpeg;
+  },
+
+  async download(threads) {
+    const key = threads ? 'multi' : 'single';
+    if (this.assets[key]) return this.assets[key];
+    let lastError;
+    for (const cdn of CDNS) {
+      try {
+        return (this.assets[key] = await this.downloadFrom(cdn, threads));
+      } catch (error) { lastError = error; }
+    }
+    throw new AppError('network', lastError);
+  },
+
+  async downloadFrom(cdn, threads) {
+    const lib = `${cdn}/@ffmpeg/ffmpeg@${VERSION.ffmpeg}/dist/esm`;
+    const core = `${cdn}/@ffmpeg/${threads ? 'core-mt' : 'core'}@${VERSION.core}/dist/esm`;
+    const [{ FFmpeg }, { toBlobURL, fetchFile }] = await Promise.all([
+      import(`${lib}/index.js`),
+      import(`${cdn}/@ffmpeg/util@${VERSION.util}/dist/esm/index.js`),
+    ]);
+
+    // Browsers refuse to start a worker from another origin. The worker script
+    // is therefore re-created as a local blob, with its two relative imports
+    // pointed back at the CDN.
+    const fetchWorker = async () => {
+      const response = await fetch(`${lib}/worker.js`);
+      if (!response.ok) throw new Error(`worker.js: HTTP ${response.status}`);
+      const code = (await response.text()).replace(/from "\.\//g, `from "${lib}/`);
+      return URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    };
+
+    const [classWorkerURL, coreURL, wasmURL, workerURL] = await Promise.all([
+      fetchWorker(),
+      toBlobURL(`${core}/ffmpeg-core.js`, 'text/javascript'),
+      this.downloadWasm(`${core}/ffmpeg-core.wasm`),
+      threads ? toBlobURL(`${core}/ffmpeg-core.worker.js`, 'text/javascript') : undefined,
+    ]);
+    const urls = { classWorkerURL, coreURL, wasmURL };
+    if (workerURL) urls.workerURL = workerURL;
+    return { FFmpeg, fetchFile, urls };
+  },
+
+  async downloadWasm(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`wasm: HTTP ${response.status}`);
+    const chunks = [];
+    let received = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      this.downloaded = Math.min(1, received / WASM_BYTES);
+      this.onDownload?.(this.downloaded);
+    }
+    return URL.createObjectURL(new Blob(chunks, { type: 'application/wasm' }));
+  },
+
+  // Stops the worker, which is the only way to interrupt a conversion.
+  stop() {
+    this.ffmpeg?.terminate();
+    this.ffmpeg = null;
+  },
+
+  useSingleThread() {
+    this.stop();
+    this.threads = false;
+    showEngineNote();
+  },
+
+  // Runs one command. ffmpeg reports twice a second while it works, so a long
+  // silence means the worker has died, which phones do when memory runs out.
+  async run(command, args, onTime) {
+    const limit = this.threads ? 20_000 : 90_000;
+    let lastSign = Date.now();
+    let lastTick = Date.now();
+    let watchdog;
+    this.onActivity = (seconds) => {
+      lastSign = Date.now();
+      if (Number.isFinite(seconds)) onTime?.(seconds);
+    };
+    const stalled = new Promise((_, reject) => {
+      watchdog = setInterval(() => {
+        const now = Date.now();
+        // A late tick means the whole page was asleep, so start counting again.
+        if (now - lastTick > 5000) lastSign = now;
+        lastTick = now;
+        if (now - lastSign > limit) reject(new AppError('memory'));
+      }, 1000);
+    });
+    try {
+      return await Promise.race([this.ffmpeg[command](args), stalled]);
+    } finally {
+      clearInterval(watchdog);
+      this.onActivity = null;
+    }
+  },
+};
+
+/* ==================================================================
+   4. Conversion
+   ================================================================== */
+
+// Asks ffprobe what the file really contains.
+async function probe(input) {
+  await engine.run('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', input, '-o', '/probe.json']);
+  let info;
+  try {
+    info = JSON.parse(await engine.ffmpeg.readFile('/probe.json', 'utf8'));
+  } catch { throw new AppError('unreadable'); }
+  if (!info.format) throw new AppError('unreadable');
+
+  const streams = info.streams ?? [];
+  const audio = streams.find((s) => s.codec_type === 'audio');
+  if (!audio) throw new AppError('noAudio');
+  const cover = streams.find((s) => s.disposition?.attached_pic === 1);
+
+  // Ogg files keep their tags on the audio stream, everything else on the file.
+  const tagsOnStream = /ogg/.test(info.format.format_name);
+  return {
+    codec: audio.codec_name,
+    duration: Number(info.format.duration ?? audio.duration),
+    coverIndex: cover?.index,
+    tagsOnStream,
+    tags: (tagsOnStream ? audio.tags : info.format.tags) ?? {},
+  };
+}
+
+function metadataArgs(info) {
+  const args = ['-map_metadata', info.tagsOnStream ? '0:s:a:0' : '0'];
+  const set = (key, value) => args.push('-metadata', `${key}=${value}`);
+  for (const [key, value] of Object.entries(info.tags)) {
+    // MP3 lyrics arrive as "lyrics-eng". Players look for plain "LYRICS".
+    const base = /^(lyrics|comment)-[a-z]{3}$/i.exec(key)?.[1];
+    if (base) { set(key, ''); set(base.toUpperCase(), value); }
+    // These describe the MP4 container and would be wrong in a FLAC file.
+    if (/^(major_brand|minor_version|compatible_brands)$/.test(key)) set(key, '');
+  }
+  return args;
+}
+
+function buildArgs(input, output, info, options, withCover) {
+  return [
+    '-i', input,
+    '-map', '0:a:0',
+    // Only the cover picture is mapped. A video track cannot live in a FLAC file.
+    ...(withCover ? ['-map', `0:${info.coverIndex}`, '-c:v', 'copy', '-disposition:v:0', 'attached_pic'] : []),
+    ...metadataArgs(info),
+    '-c:a', 'flac',
+    '-ac', '2',
+    ...(options.rate === 'original' ? [] : ['-ar', options.rate]),
+    ...(options.depth === '24' ? ['-sample_fmt', 's32', '-bits_per_raw_sample', '24'] : ['-sample_fmt', 's16']),
+    '-compression_level', options.level,
+    output,
+  ];
+}
+
+// Converts one file. `report(status, fraction)` receives the live progress.
+async function convert(file, options, report) {
+  const needsDownload = !engine.assets[engine.threads ? 'multi' : 'single'];
+  const base = needsDownload ? 0.3 : 0;   // share of the bar given to the download
+  report(TEXT.engine, base * engine.downloaded);
+  engine.onDownload = (fraction) => report(TEXT.engine, base * fraction);
+  const ffmpeg = await engine.start();
+  engine.onDownload = null;
+
+  report(TEXT.reading, base + 0.01);
+  const name = `input.${extensionOf(file.name) || 'bin'}`;
+  const output = '/output.flac';
+  let input = `/source/${name}`;
+  let mounted = true;
+  await ffmpeg.createDir('/source');
+  try {
+    // WORKERFS reads the file from disk as needed, instead of loading a whole
+    // video into memory. That matters on phones.
+    await ffmpeg.mount('WORKERFS', { blobs: [{ name, data: file }] }, '/source');
+  } catch {
+    mounted = false;
+    const { fetchFile } = engine.assets[engine.threads ? 'multi' : 'single'];
+    await ffmpeg.writeFile(input, await fetchFile(file));
+  }
+
+  try {
+    const info = await probe(input);
+    const start = base + 0.03;
+    report(TEXT.converting, start);
+    const onTime = (seconds) => {
+      // The first report of a run can hold a huge placeholder time, so skip it.
+      if (!(info.duration > 0) || seconds > info.duration + 5) return;
+      report(TEXT.converting, start + (0.98 - start) * clamp(seconds / info.duration, 0, 1));
+    };
+
+    let hasCover = info.coverIndex !== undefined;
+    let exitCode = await engine.run('exec', buildArgs(input, output, info, options, hasCover), onTime);
+    if (exitCode !== 0 && hasCover) {
+      // An unusual cover format should not cost the user their audio.
+      hasCover = false;
+      exitCode = await engine.run('exec', buildArgs(input, output, info, options, false), onTime);
+    }
+    if (exitCode !== 0) throw new AppError('failed');
+
+    report(TEXT.finishing, 0.99);
+    const data = await ffmpeg.readFile(output);
+    if (!data.length) throw new AppError('failed');
+    return { blob: new Blob([data], { type: 'audio/flac' }), info, hasCover };
+  } finally {
+    // Leave the engine clean for the next file. Skipped if it was stopped.
+    if (engine.ffmpeg === ffmpeg) {
+      const quietly = (promise) => promise.catch(() => {});
+      await quietly(ffmpeg.deleteFile(output));
+      await quietly(ffmpeg.deleteFile('/probe.json'));
+      await quietly(mounted ? ffmpeg.unmount('/source') : ffmpeg.deleteFile(input));
+      await quietly(ffmpeg.deleteDir('/source'));
+    }
+  }
+}
+
+// If the multi-threaded core fails midway, tries once more with one thread.
+async function convertWithFallback(file, options, report, isCurrent) {
+  try {
+    return await convert(file, options, report);
+  } catch (error) {
+    const fileIsBad = error instanceof AppError && ['noAudio', 'unreadable', 'network'].includes(error.code);
+    if (!engine.threads || fileIsBad || !isCurrent()) throw error;
+    console.warn('Multi-threaded conversion failed, retrying with one thread.', error);
+    engine.useSingleThread();
+    return convert(file, options, report);
+  }
+}
+
+function toAppError(error) {
+  if (error instanceof AppError) return error;
+  const text = String(error?.message ?? error);
+  return new AppError(/memory|OOM|allocation|abort/i.test(text) ? 'memory' : 'failed', error);
+}
+
+/* ==================================================================
+   5. Interface
+   ================================================================== */
+
+const BARS = 48;
+const card = $('card');
+const wave = $('wave');
+const state = { file: null, job: 0, resultUrl: null, resultFile: null, wakeLock: null };
+
+wave.append(...Array.from({ length: BARS }, () => document.createElement('i')));
+
+// Shape of the waveform: soft hills when idle, otherwise a pattern taken from
+// the file's own bytes. It gives each file its own look; it is not its volume.
+async function drawWave(file) {
+  const envelope = (i) => 0.45 + 0.3 * Math.sin(i / 3.1) + 0.2 * Math.sin(i / 1.3 + 1);
+  let bytes = null;
+  if (file) {
+    try {
+      const reads = Array.from({ length: BARS }, (_, i) => {
+        const at = Math.floor((file.size - 1) * (i + 0.5) / BARS);
+        return file.slice(at, at + 1).arrayBuffer();
+      });
+      bytes = (await Promise.all(reads)).map((buffer) => new Uint8Array(buffer)[0] ?? 0);
+    } catch { /* the idle shape is fine */ }
+    if (state.file !== file) return;
+  }
+  [...wave.children].forEach((bar, i) => {
+    const height = bytes ? envelope(i) * 0.5 + (bytes[i] / 255) * 0.55 : envelope(i) * 0.55;
+    bar.style.setProperty('--h', clamp(height, 0.08, 1).toFixed(3));
+  });
+}
+
+function paintWave(fraction) {
+  const lit = Math.round(fraction * BARS);
+  [...wave.children].forEach((bar, i) => bar.classList.toggle('on', i < lit));
+}
+
+function show(view) {
+  card.dataset.state = view;
+  for (const section of card.querySelectorAll('[data-view]')) section.hidden = section.dataset.view !== view;
+
+  const working = view === 'working';
+  if (working) {
+    wave.setAttribute('role', 'progressbar');
+    wave.setAttribute('aria-label', 'پێشکەوتنی گۆڕین');
+    wave.setAttribute('aria-valuemin', '0');
+    wave.setAttribute('aria-valuemax', '100');
+    wave.removeAttribute('aria-hidden');
+  } else {
+    for (const name of ['role', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow']) wave.removeAttribute(name);
+    wave.setAttribute('aria-hidden', 'true');
+  }
+  paintWave(view === 'done' ? 1 : 0);
+  // Move keyboard and screen reader focus along with the view.
+  (view === 'idle' ? $('fileInput') : card.querySelector(`[data-view="${view}"]`)).focus({ preventScroll: true });
+  if (card.getBoundingClientRect().top < 0) card.scrollIntoView();
+}
+
+function setProgress(status, fraction) {
+  const percent = Math.floor(clamp(fraction, 0, 1) * 100);
+  if ($('status').textContent !== status) $('status').textContent = status;
+  $('percent').textContent = `${percent}%`;
+  wave.setAttribute('aria-valuenow', percent);
+  paintWave(fraction);
+}
+
+function showEngineNote() {
+  $('engineNote').textContent = TEXT.singleThread;
+  $('engineNote').hidden = engine.threads;
+}
+
+function readOptions() {
+  const form = new FormData($('settings'));
+  return { rate: form.get('rate'), depth: form.get('depth'), level: form.get('level') };
+}
+
+function showSettings() {
+  const { rate, depth, level } = readOptions();
+  const rateText = rate === 'original' ? '' : `${rate / 1000} kHz, `;
+  $('currentSettings').textContent = `${rateText}${depth}-bit`;
+  $('levelOut').textContent = level;
+}
+
+function showLossyNotice(ext) {
+  const lossy = LOSSY_EXT.has(ext);
+  $('lossyNotice').hidden = !lossy;
+  if (!lossy) return;
+  // M4A and the video containers can hold lossless audio, but rarely do.
+  const kind = ['mp3', 'aac', 'opus', 'amr', 'ac3', 'mp2'].includes(ext) ? '' : 'بە زۆری ';
+  $('lossyText').textContent = `دەنگی فایلی ${ext.toUpperCase()} ${kind}پێشتر بەشێکی لێ سڕاوەتەوە بۆ ئەوەی قەبارەی بچووک بێت. `
+    + 'گۆڕین بۆ FLAC قەبارەکەی گەورەتر دەکات، بەڵام ئەو بەشە ناگەڕێنێتەوە.';
+}
+
+function selectFile(file) {
+  if (!file || card.dataset.state === 'working') return;
+  clearResult();
+  state.file = file;
+  const job = ++state.job;
+  const ext = extensionOf(file.name);
+
+  fill('name', file.name);
+  fill('format', (ext || file.type.split('/')[1] || '?').toUpperCase());
+  fill('size', formatSize(file.size));
+  fill('duration', '…');
+  drawWave(file);
+  if (!file.size) return showError(new AppError('empty'));
+
+  showLossyNotice(ext);
+  show('ready');
+  readDuration(file).then((seconds) => { if (state.job === job) fill('duration', formatDuration(seconds)); });
+
+  // Get the engine ready while the user looks at the settings. If this fails,
+  // pressing the button tries again and reports the problem.
+  engine.start().catch(() => {});
+}
+
+async function startConversion() {
+  const { file } = state;
+  if (!file) return;
+  const job = ++state.job;
+  const isCurrent = () => state.job === job;
+  show('working');
+  setProgress(TEXT.engine, 0);
+  keepAwake(true);
+  try {
+    const report = (status, fraction) => { if (isCurrent()) setProgress(status, fraction); };
+    const result = await convertWithFallback(file, readOptions(), report, isCurrent);
+    if (isCurrent()) showResult(file, result);
+  } catch (error) {
+    if (!isCurrent()) return;    // cancelled by the user
+    console.error(error, error?.cause ?? '');
+    const appError = toAppError(error);
+    // After a crash the worker cannot be trusted, so the next try gets a new one.
+    if (['memory', 'failed'].includes(appError.code)) engine.stop();
+    showError(appError);
+  } finally {
+    if (isCurrent()) keepAwake(false);
+  }
+}
+
+function showResult(file, { blob, info, hasCover }) {
+  const name = `${file.name.replace(/\.[a-z0-9]{1,5}$/i, '') || 'audio'}.flac`;
+  state.resultFile = new File([blob], name, { type: 'audio/flac' });
+  state.resultUrl = URL.createObjectURL(state.resultFile);
+
+  $('outName').textContent = name;
+  $('outSize').textContent = formatSize(blob.size);
+  fill('duration', formatDuration(info.duration));
+  $('downloadLink').href = state.resultUrl;
+  $('downloadLink').download = name;
+
+  // Say only what was really found in this file.
+  const has = (pattern) => Object.keys(info.tags).some((key) => pattern.test(key));
+  const kept = [
+    has(/^title$/i) && 'ناوی گۆرانی',
+    has(/^artist$/i) && 'هونەرمەند',
+    has(/^album$/i) && 'ئەلبووم',
+    has(/lyrics/i) && 'تێکستی گۆرانی',
+    hasCover && 'وێنەی کەڤەر',
+  ].filter(Boolean);
+  const lines = [];
+  if (kept.length) lines.push(`ئەمانە پارێزران: ${kept.join('، ')}.`);
+  if (!LOSSLESS_CODEC.test(info.codec)) lines.push('کوالێتیی دەنگەکە وەک فایلە پێشووەکەیە.');
+  $('outDetails').textContent = lines.join(' ');
+  $('outDetails').hidden = !lines.length;
+
+  // The share sheet is the easiest way to "Save to Files" on a phone, and it
+  // also works inside in-app browsers that ignore download links.
+  const touch = matchMedia('(pointer: coarse)').matches;
+  $('shareBtn').hidden = !(touch && navigator.canShare?.({ files: [state.resultFile] }));
+  show('done');
+}
+
+function showError(error) {
+  $('errorText').textContent = TEXT.errors[error.code] ?? TEXT.errors.failed;
+  $('retryBtn').hidden = ['noAudio', 'unreadable', 'empty'].includes(error.code);
+  show('error');
+}
+
+function clearResult() {
+  if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
+  state.resultUrl = state.resultFile = null;
+  $('downloadLink').removeAttribute('href');
+}
+
+function reset() {
+  state.job++;
+  clearResult();
+  state.file = null;
+  $('fileInput').value = '';    // lets the same file be chosen again
+  $('settings').reset();
+  document.querySelector('.settings').open = false;
+  showSettings();
+  drawWave(null);
+  show('idle');
+}
+
+function cancel() {
+  state.job++;
+  keepAwake(false);
+  engine.stop();
+  show('ready');
+  engine.start().catch(() => {});
+}
+
+// Stops the phone from dimming and suspending the page during a conversion.
+async function keepAwake(on) {
+  try {
+    if (on) state.wakeLock = await navigator.wakeLock?.request('screen');
+    else { await state.wakeLock?.release(); state.wakeLock = null; }
+  } catch { /* optional */ }
+}
+
+/* ---------- Events ---------- */
+
+$('fileInput').addEventListener('change', (event) => selectFile(event.target.files[0]));
+$('convertBtn').addEventListener('click', startConversion);
+$('retryBtn').addEventListener('click', startConversion);
+$('cancelBtn').addEventListener('click', cancel);
+$('settings').addEventListener('input', showSettings);
+$('settings').addEventListener('submit', (event) => event.preventDefault());
+document.querySelectorAll('[data-action="reset"]').forEach((button) => button.addEventListener('click', reset));
+
+$('shareBtn').addEventListener('click', () => {
+  navigator.share({ files: [state.resultFile] }).catch(() => {});    // closing the sheet is not an error
+});
+
+// The whole window accepts drops, so a near miss does not open the file instead.
+let dragDepth = 0;
+const setDragging = (on) => card.classList.toggle('dragging', on);
+addEventListener('dragenter', (event) => { event.preventDefault(); dragDepth++; setDragging(true); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; setDragging(false); } });
+addEventListener('dragover', (event) => event.preventDefault());
+addEventListener('drop', (event) => {
+  event.preventDefault();
+  dragDepth = 0;
+  setDragging(false);
+  selectFile(event.dataTransfer.files[0]);
+});
+
+addEventListener('beforeunload', (event) => {
+  if (card.dataset.state === 'working') event.preventDefault();
+});
+
+showSettings();
+showEngineNote();
+drawWave(null);
+</script>
+</body>
+</html>
